@@ -173,7 +173,7 @@ export function AdminView({ api, projectId, month, viewer }: { api: StoreApi; pr
       </div>
 
       {/* ===== 作業予定 ===== */}
-      <PlanSection api={api} projectId={projectId} month={month} />
+      <PlanSection api={api} projectId={projectId} month={month} choices={workTypes.filter(mine)} />
     </>
   );
 }
@@ -276,31 +276,42 @@ function ManualAdd({ api, projectId, month, choices: workTypes }: { api: StoreAp
   );
 }
 
-function PlanSection({ api, projectId, month }: { api: StoreApi; projectId: string; month: string }) {
+// 予定は各自が自分の作業として追加する。担当の作業が1つなら自動で決まり、
+// 複数ある人（コーダー：難易度A・B）だけ選ぶ。
+function PlanSection({ api, projectId, month, choices }: { api: StoreApi; projectId: string; month: string; choices: WorkType[] }) {
   const { store } = api;
   const workTypes = store.workTypes.filter((w) => w.projectId === projectId);
   const plans = store.plans.filter((p) => p.projectId === projectId && p.month === month);
   const [title, setTitle] = useState('');
-  const [typeId, setTypeId] = useState('');
+  const [picked, setPicked] = useState('');
+  const typeId = choices.some((w) => w.id === picked) ? picked : (choices[0]?.id ?? '');
+  const add = () => {
+    if (!typeId) return;
+    api.addPlan(projectId, month, title, typeId);
+    setTitle('');
+  };
 
   return (
     <div className="card">
       <h2>{month} の作業予定 <span className="sub">今月やる作業を登録し、終わったら完了にできます。</span></h2>
-      <div className="formrow" style={{ marginBottom: 12 }}>
-        <div className="field" style={{ flex: 1, minWidth: 200 }}>
-          <label>予定の内容</label>
-          <input className="inp" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例：仕訳一覧・元帳のデザイン調整"
-            onKeyDown={onEnter(() => { api.addPlan(projectId, month, title, typeId || null); setTitle(''); })} />
+      {choices.length > 0 && (
+        <div className="formrow" style={{ marginBottom: 12 }}>
+          <div className="field" style={{ flex: 1, minWidth: 200 }}>
+            <label>予定の内容</label>
+            <input className="inp" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例：仕訳一覧・元帳のデザイン調整"
+              onKeyDown={onEnter(add)} />
+          </div>
+          {choices.length > 1 && (
+            <div className="field">
+              <label>作業</label>
+              <select className="inp" value={typeId} onChange={(e) => setPicked(e.target.value)}>
+                {choices.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select>
+            </div>
+          )}
+          <button className="btn primary" onClick={add}>追加</button>
         </div>
-        <div className="field">
-          <label>作業種（任意）</label>
-          <select className="inp" value={typeId} onChange={(e) => setTypeId(e.target.value)}>
-            <option value="">指定なし</option>
-            {workTypes.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-          </select>
-        </div>
-        <button className="btn primary" onClick={() => { api.addPlan(projectId, month, title, typeId || null); setTitle(''); }}>追加</button>
-      </div>
+      )}
       {plans.length === 0 ? (
         <div className="empty">この月の作業予定はまだありません。</div>
       ) : (
