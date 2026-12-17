@@ -19,7 +19,8 @@ service cloud.firestore {
     match /projects/{projectId} {
       allow get: if true;               // 共有ビュー：IDを知っていれば閲覧のみ可
       allow list: if isAdmin();         // プロジェクト一覧はメンバーのみ
-      allow create, update, delete: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if isOwner();       // プロジェクトの削除はオーナーだけ
     }
     // 単価（作業種ID→円/時）。オーナー以外は読むことも書くこともできない。
     // 一度設定した単価は変更・削除できない（追加だけ許可）。

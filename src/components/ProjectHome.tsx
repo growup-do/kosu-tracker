@@ -91,9 +91,11 @@ export function ProjectHome() {
                   共有URLをコピー
                 </button>
               )}
-              <button className="btn sm danger" onClick={() => confirmDelete(p.name, () => void deleteProject(p.id))}>
-                削除
-              </button>
+              {owner && (
+                <button className="btn sm danger" onClick={() => confirmDelete(p.name, () => void deleteProject(p.id))}>
+                  削除
+                </button>
+              )}
             </div>
           </div>
         ))}
