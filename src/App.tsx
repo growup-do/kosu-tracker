@@ -60,7 +60,7 @@ function ProjectRoute({ projectId, mode }: { projectId: string; mode: 'admin' | 
         </div>
         <div className="rowwrap">
           <MonthNav month={month} setMonth={setMonth} />
-          {mode === 'admin' && (
+          {mode === 'admin' && isOwner(user) && (
             <a className="btn sm" href={viewUrl(projectId, 'client')} target="_blank" rel="noreferrer">
               共有ビューを開く ↗
             </a>

@@ -86,9 +86,11 @@ export function ProjectHome() {
               <a className="btn primary sm" href={viewUrl(p.id, 'admin')} target="_blank" rel="noreferrer">
                 管理を開く ↗
               </a>
-              <button className="btn sm" onClick={() => copyClientUrl(p.id)}>
-                共有URLをコピー
-              </button>
+              {owner && (
+                <button className="btn sm" onClick={() => copyClientUrl(p.id)}>
+                  共有URLをコピー
+                </button>
+              )}
               <button className="btn sm danger" onClick={() => confirmDelete(p.name, () => void deleteProject(p.id))}>
                 削除
               </button>
