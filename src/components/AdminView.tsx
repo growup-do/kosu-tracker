@@ -1,15 +1,17 @@
 // 弊社管理ビュー：計測（開始/中断/終了）・手動編集・作業種の追加削除と単価ロック・
 // 月次サマリー（時間＋外注原価）・アーカイブ・作業予定。
-// ※ 担当者の入力は不要（デザイナー1名・コーダー1名体制で、作業種＝担当者が自明のため）。
+// ※ 担当者の入力は不要（作業種＝担当者が自明のため。デザイナーは鈴木・筒井で作業種を分けている）。
+// ※ 単価・外注原価はオーナーのときだけ表示（api.rates が null＝オーナー以外。データ自体も読めない）。
 
 import { useState } from 'react';
 import { useNow, type StoreApi } from '../store';
 import { WorkTag } from './WorkTag';
-import { BILLING_UNIT_MIN, CLIENT_RATE, billableMs, durationMs, fmtDateTime, fmtHM, fmtYen, hoursOf, inputToTs, isMonthEnded, monthKey, onEnter, tsToInput } from '../util';
+import { BILLING_UNIT_MIN, CLIENT_RATE, ROUND_UP_FROM_MIN, billableMs, hasRate, durationMs, fmtDateTime, fmtHM, fmtYen, hoursOf, inputToTs, isMonthEnded, monthKey, onEnter, tsToInput } from '../util';
 import type { TimeEntry } from '../types';
 
 export function AdminView({ api, projectId, month }: { api: StoreApi; projectId: string; month: string }) {
-  const { store } = api;
+  const { store, rates } = api;
+  const owner = rates != null;
   const workTypes = store.workTypes.filter((w) => w.projectId === projectId);
   const running = store.entries.filter((e) => e.projectId === projectId && e.end == null);
   const now = useNow(running.length > 0);
@@ -22,12 +24,13 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
   const perType = workTypes.map((w) => {
     const es = monthEntries.filter((e) => e.workTypeId === w.id);
     const ms = es.reduce((acc, e) => acc + durationMs(e, now), 0);
-    const cost = w.kind === 'coding' && w.rate != null ? hoursOf(ms) * w.rate : null;
+    const rate = rates && hasRate(w) ? rates[w.id] : undefined;
+    const cost = rate != null ? hoursOf(ms) * rate : null;
     return { w, ms, cost };
   });
   const totalMs = perType.reduce((a, x) => a + x.ms, 0);
   const totalCost = perType.reduce((a, x) => a + (x.cost ?? 0), 0);
-  const billMs = billableMs(totalMs); // クライアント請求：月合計を15分単位（切り捨て）
+  const billMs = billableMs(totalMs); // クライアント請求：月合計を15分単位（端数5分以下切り捨て・6分以上切り上げ）
 
   const wt = (id: string) => workTypes.find((w) => w.id === id);
 
@@ -77,22 +80,23 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
 
       {/* ===== 作業種の管理 ===== */}
       <div className="card">
-        <h2>作業種の管理 <span className="sub">追加・削除ができます（初期作業・計測済みは削除不可）。単価はコーディングのみ・一度設定で確定。</span></h2>
+        <h2>作業種の管理 <span className="sub">追加・削除ができます（初期作業・計測済みは削除不可）。{owner && '単価は外注の作業のみ・一度設定で確定。'}</span></h2>
         {workTypes.map((w) => {
           const measured = api.hasMeasurements(w.id);
           return (
             <div className="trow" key={w.id}>
               <WorkTag w={w} />
               <div className="actions">
-                {w.kind === 'coding' ? (
-                  w.rate == null ? (
-                    <SetRate api={api} workTypeId={w.id} />
+                {owner &&
+                  (hasRate(w) ? (
+                    rates[w.id] == null ? (
+                      <SetRate api={api} workTypeId={w.id} />
+                    ) : (
+                      <span className="pill-rate">{fmtYen(rates[w.id])}/h <span className="locked">確定・変更不可</span></span>
+                    )
                   ) : (
-                    <span className="pill-rate">{fmtYen(w.rate)}/h <span className="locked">確定・変更不可</span></span>
-                  )
-                ) : (
-                  <span className="locked">単価対象外</span>
-                )}
+                    <span className="locked">単価対象外</span>
+                  ))}
                 <button
                   className="btn sm danger"
                   disabled={w.fixed || measured}
@@ -106,7 +110,7 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
           );
         })}
         <AddWorkType api={api} projectId={projectId} />
-        <div className="hint">※ 単価はあなたの外注コスト管理用です（デザインは対象外）。コーディングC・Dなどは「作業を追加」で増やせます。</div>
+        {owner && <div className="hint">※ 単価・外注原価は、このアカウントでログインしている時だけ表示されます（他のメンバーには表示されず、データも読めません）。</div>}
       </div>
 
       {/* ===== 当月サマリー（終了した月は確定として強調） ===== */}
@@ -120,13 +124,13 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
             <div className="tile" key={w.id}>
               <div className="l"><span className="wdot" style={{ background: w.kind === 'design' ? 'var(--design)' : 'var(--codeA)' }} />{w.name}</div>
               <div className="v">{fmtHM(ms)}</div>
-              <div className="s">{cost != null ? `外注原価 ${fmtYen(cost)}` : '単価対象外'}</div>
+              <div className="s">{!owner ? '実働時間' : cost != null ? `外注原価 ${fmtYen(cost)}` : hasRate(w) ? '単価未設定' : '単価対象外'}</div>
             </div>
           ))}
           <div className="tile total">
-            <div className="l">合計時間 ／ 外注原価</div>
+            <div className="l">{owner ? '合計時間 ／ 外注原価' : '合計時間'}</div>
             <div className="v">{fmtHM(totalMs)}</div>
-            <div className="s">外注原価（コーディング）{fmtYen(totalCost)}</div>
+            {owner && <div className="s">外注原価 {fmtYen(totalCost)}</div>}
           </div>
           <div className="tile total">
             <div className="l">クライアント請求（{BILLING_UNIT_MIN}分単位）</div>
@@ -134,7 +138,10 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
             <div className="s">請求額 {fmtYen(hoursOf(billMs) * CLIENT_RATE)}（{fmtYen(CLIENT_RATE)}/h）</div>
           </div>
         </div>
-        <div className="hint">※ 請求は月の実働合計を{BILLING_UNIT_MIN}分未満切り捨てで計算（共有ビューと同じ）。外注原価は実働時間そのままで計算。</div>
+        <div className="hint">
+          ※ 請求は月の実働合計を{BILLING_UNIT_MIN}分単位（端数{ROUND_UP_FROM_MIN - 1}分以下は切り捨て・{ROUND_UP_FROM_MIN}分以上は切り上げ）で計算（共有ビューと同じ）。
+          {owner && '外注原価は実働時間そのままで計算。'}
+        </div>
       </div>
 
       {/* ===== アーカイブ ===== */}
@@ -192,22 +199,27 @@ function SetRate({ api, workTypeId }: { api: StoreApi; workTypeId: string }) {
 
 function AddWorkType({ api, projectId }: { api: StoreApi; projectId: string }) {
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<'design' | 'coding'>('coding');
+  const [kind, setKind] = useState<'coding' | 'design' | 'design-out'>('coding');
+  const add = () => {
+    api.addWorkType(projectId, name, kind === 'coding' ? 'coding' : 'design', kind === 'design-out');
+    setName('');
+  };
   return (
     <div className="formrow" style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--line-2)' }}>
       <div className="field" style={{ flex: 1, minWidth: 200 }}>
         <label>作業名</label>
         <input className="inp" value={name} onChange={(e) => setName(e.target.value)} placeholder="例：コーディング作業（難易度C）"
-          onKeyDown={onEnter(() => { api.addWorkType(projectId, name, kind); setName(''); })} />
+          onKeyDown={onEnter(add)} />
       </div>
       <div className="field">
         <label>種別</label>
-        <select className="inp" value={kind} onChange={(e) => setKind(e.target.value as 'design' | 'coding')}>
-          <option value="coding">コーディング（単価あり）</option>
-          <option value="design">デザイン（単価なし）</option>
+        <select className="inp" value={kind} onChange={(e) => setKind(e.target.value as 'coding' | 'design' | 'design-out')}>
+          <option value="coding">コーディング</option>
+          <option value="design-out">デザイン（外注）</option>
+          <option value="design">デザイン（社内）</option>
         </select>
       </div>
-      <button className="btn primary" onClick={() => { api.addWorkType(projectId, name, kind); setName(''); }}>作業を追加</button>
+      <button className="btn primary" onClick={add}>作業を追加</button>
     </div>
   );
 }

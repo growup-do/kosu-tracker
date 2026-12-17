@@ -8,14 +8,17 @@ export interface Project {
   createdAt: number;
 }
 
-/** 計測対象の作業（デザイン / コーディングA / B / …）。単価はコーディングのみ・一度設定で確定。 */
+/**
+ * 計測対象の作業（デザイナー（鈴木）/ デザイナー（筒井）/ コーディングA / B / …）。
+ * 単価はここには持たない。rates/{projectId}（オーナーだけが読み書きできる）に別保存する。
+ */
 export interface WorkType {
   id: string;
   projectId: string;
   name: string;
   kind: WorkKind;
-  /** 外注原価管理用の単価（コーディングのみ・null=未設定。設定後は変更不可） */
-  rate: number | null;
+  /** 外注の作業（コーディング以外で単価を設定するもの。例：デザイナー（筒井）） */
+  costed?: boolean;
   /** 初期作業（デザイン / A / B）。削除不可 */
   fixed?: boolean;
 }

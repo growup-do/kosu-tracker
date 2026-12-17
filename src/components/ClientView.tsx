@@ -5,7 +5,7 @@
 
 import { useNow, type StoreApi } from '../store';
 import { WorkTag } from './WorkTag';
-import { BILLING_UNIT_MIN, CLIENT_RATE, billableMs, durationMs, fmtDateTime, fmtHM, fmtYen, hoursOf, isMonthEnded, monthKey } from '../util';
+import { BILLING_UNIT_MIN, CLIENT_RATE, ROUND_UP_FROM_MIN, billableMs, durationMs, fmtDateTime, fmtHM, fmtYen, hoursOf, isMonthEnded, monthKey } from '../util';
 
 export function ClientView({ api, projectId, month }: { api: StoreApi; projectId: string; month: string }) {
   const { store } = api;
@@ -70,7 +70,7 @@ export function ClientView({ api, projectId, month }: { api: StoreApi; projectId
           </div>
         </div>
         <div className="hint">
-          ※ 費用は月の実働時間の合計（{fmtHM(totalMs)}）を{BILLING_UNIT_MIN}分単位（{BILLING_UNIT_MIN}分未満切り捨て）で計算しています。
+          ※ 費用は月の実働時間の合計（{fmtHM(totalMs)}）を{BILLING_UNIT_MIN}分単位（端数{ROUND_UP_FROM_MIN - 1}分以下は切り捨て・{ROUND_UP_FROM_MIN}分以上は切り上げ）で計算しています。
         </div>
       </div>
 

@@ -12,6 +12,7 @@ import { ProjectHome } from './components/ProjectHome';
 import { AdminView } from './components/AdminView';
 import { ClientView } from './components/ClientView';
 import { LoginGate, UserBadge } from './components/LoginGate';
+import { isOwner, useAuthUser } from './auth';
 
 export default function App() {
   const params = new URLSearchParams(window.location.search);
@@ -41,7 +42,9 @@ function HomeRoute() {
 }
 
 function ProjectRoute({ projectId, mode }: { projectId: string; mode: 'admin' | 'client' }) {
-  const api = useProjectStore(projectId);
+  const user = useAuthUser();
+  // 単価を読むのは管理ビューをオーナーが開いたときだけ（共有ビューでは取得しない）
+  const api = useProjectStore(projectId, mode === 'admin' && isOwner(user));
   const [month, setMonth] = useState<string>(currentMonth());
   const name = api.store.projects[0]?.name ?? '';
 

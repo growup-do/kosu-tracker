@@ -11,6 +11,11 @@ export const ADMIN_EMAILS: string[] = [
   'iiken0126@gmail.com', // コーダー
 ];
 
+/** 単価・外注原価を見られるのはオーナーだけ（firestore.rules の isOwner と揃える） */
+export const OWNER_EMAIL = 'suzuki@growup-do.com';
+
+export const isOwner = (u: User | null | undefined): boolean => u?.email?.toLowerCase() === OWNER_EMAIL;
+
 export const isAdmin = (u: User | null): boolean =>
   !!u?.email && ADMIN_EMAILS.includes(u.email.toLowerCase());
 

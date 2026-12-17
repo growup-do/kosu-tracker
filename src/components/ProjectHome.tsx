@@ -4,9 +4,11 @@
 import { useState } from 'react';
 import { useProjectList } from '../store';
 import { onEnter, viewUrl } from '../util';
+import { isOwner, useAuthUser } from '../auth';
 
 export function ProjectHome() {
-  const { projects, loading, error, createProject, deleteProject } = useProjectList(true);
+  const owner = isOwner(useAuthUser());
+  const { projects, loading, error, createProject, deleteProject } = useProjectList(true, owner);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
 

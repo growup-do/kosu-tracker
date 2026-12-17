@@ -8,15 +8,20 @@ export const CLIENT_RATE = 6250;
 
 /**
  * 請求時間の計算単位（分）。業務委託基本契約 第11条2項「当該月の実働時間（15分単位で計算する。）」。
- * 月の実働時間の合計を単位未満切り捨てで丸める（契約に端数処理の定めがないため、甲に有利な側で計算）。
+ * 月の実働時間の合計（分未満は切り捨て）を15分で割り、端数が5分以下なら切り捨て、6分以上なら切り上げる。
  */
 export const BILLING_UNIT_MIN = 15;
+export const ROUND_UP_FROM_MIN = 6;
 
-/** 月の実働時間 → 請求対象時間（15分単位・切り捨て） */
+/** 月の実働時間 → 請求対象時間（15分単位。端数5分以下は切り捨て・6分以上は切り上げ） */
 export function billableMs(ms: number): number {
-  const unit = BILLING_UNIT_MIN * 60_000;
-  return Math.floor(ms / unit) * unit;
+  const mins = Math.floor(ms / 60_000);
+  const units = Math.floor(mins / BILLING_UNIT_MIN) + (mins % BILLING_UNIT_MIN >= ROUND_UP_FROM_MIN ? 1 : 0);
+  return units * BILLING_UNIT_MIN * 60_000;
 }
+
+/** 単価を設定する作業か（コーディング、または外注のデザインなど） */
+export const hasRate = (w: { kind: string; costed?: boolean }): boolean => w.kind === 'coding' || !!w.costed;
 
 /**
  * Enterで実行するハンドラ。ただし日本語IMEの変換確定Enterは無視する。

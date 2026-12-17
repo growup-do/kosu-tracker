@@ -1,7 +1,8 @@
-// 工数管理 — Firestore 共有ストア（ログインなし）
-// データモデル：collection 'projects' の各ドキュメント = 1プロジェクトの全状態
-//   projects/{id} = { name, createdAt, workTypes[], entries[], plans[] }
-// ログイン制限は上流の管理システム側で行うため、本アプリ自体は認証なし（URLを知っていれば利用可）。
+// 工数管理 — Firestore 共有ストア
+// データモデル：
+//   projects/{id} = { name, createdAt, workTypes[], entries[], plans[] }  … 共有ビュー（ログインなし）でも読める
+//   rates/{id}    = { rates: { [workTypeId]: 単価 } }                      … オーナーだけが読み書きできる
+// 単価を projects に入れると共有URLから読めてしまうため、別ドキュメントに分けている。
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -31,9 +32,10 @@ function fbErr(e: unknown): string {
 
 function defaultWorkTypes(projectId: string): WorkType[] {
   return [
-    { id: uid(), projectId, name: 'デザイン', kind: 'design', rate: null, fixed: true },
-    { id: uid(), projectId, name: 'コーディング作業（難易度A）', kind: 'coding', rate: null, fixed: true },
-    { id: uid(), projectId, name: 'コーディング作業（難易度B）', kind: 'coding', rate: null, fixed: true },
+    { id: uid(), projectId, name: 'デザイナー（鈴木）', kind: 'design', fixed: true },
+    { id: uid(), projectId, name: 'デザイナー（筒井）', kind: 'design', costed: true, fixed: true },
+    { id: uid(), projectId, name: 'コーディング作業（難易度A）', kind: 'coding', fixed: true },
+    { id: uid(), projectId, name: 'コーディング作業（難易度B）', kind: 'coding', fixed: true },
   ];
 }
 
@@ -45,7 +47,7 @@ export interface ProjectListApi {
   deleteProject: (id: string) => Promise<void>;
 }
 
-export function useProjectList(enabled: boolean): ProjectListApi {
+export function useProjectList(enabled: boolean, owner: boolean): ProjectListApi {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -91,10 +93,11 @@ export function useProjectList(enabled: boolean): ProjectListApi {
   const deleteProject = useCallback(async (id: string) => {
     try {
       await deleteDoc(doc(db, 'projects', id));
+      if (owner) await deleteDoc(doc(db, 'rates', id)).catch(() => undefined);
     } catch (e) {
       setError(fbErr(e));
     }
-  }, []);
+  }, [owner]);
 
   return { projects, loading, error, createProject, deleteProject };
 }
@@ -115,7 +118,9 @@ export interface StoreApi {
   loading: boolean;
   exists: boolean;
   error: string;
-  addWorkType: (projectId: string, name: string, kind: WorkKind) => void;
+  /** 作業種ID→単価。オーナー以外は null（単価を読む権限がないため取得もしない） */
+  rates: Record<string, number> | null;
+  addWorkType: (projectId: string, name: string, kind: WorkKind, costed: boolean) => void;
   setRate: (workTypeId: string, rate: number) => void;
   deleteWorkType: (id: string) => void;
   startTimer: (projectId: string, workTypeId: string) => void;
@@ -129,8 +134,9 @@ export interface StoreApi {
   hasMeasurements: (workTypeId: string) => boolean;
 }
 
-export function useProjectStore(projectId: string): StoreApi {
+export function useProjectStore(projectId: string, owner = false): StoreApi {
   const [data, setData] = useState<ProjectDoc | null>(null);
+  const [rates, setRates] = useState<Record<string, number> | null>(null);
   const [loading, setLoading] = useState(true);
   const [exists, setExists] = useState(true);
   const [error, setError] = useState('');
@@ -168,6 +174,19 @@ export function useProjectStore(projectId: string): StoreApi {
     return unsub;
   }, [projectId]);
 
+  // 単価はオーナーのときだけ購読する（他のメンバーはルールで読めない）
+  useEffect(() => {
+    if (!owner) {
+      setRates(null);
+      return;
+    }
+    return onSnapshot(
+      doc(db, 'rates', projectId),
+      (snap) => setRates((snap.data()?.rates as Record<string, number> | undefined) ?? {}),
+      (err) => setError(fbErr(err)),
+    );
+  }, [projectId, owner]);
+
   // すべての書き込みはトランザクションで行う。
   // サーバー上の最新データを読んでから変更を適用するため、複数人が同時に操作しても
   // 「後の書き込みが先の書き込みを丸ごと上書きして記録が消える」（Lost Update）が起きない。
@@ -193,18 +212,23 @@ export function useProjectStore(projectId: string): StoreApi {
     [projectId],
   );
 
-  const addWorkType = useCallback((_pid: string, name: string, kind: WorkKind) => {
+  const addWorkType = useCallback((_pid: string, name: string, kind: WorkKind, costed: boolean) => {
     if (!name.trim()) return;
-    mutate((d) => ({
-      workTypes: [...d.workTypes, { id: uid(), projectId, name: name.trim(), kind, rate: null }],
-    }));
+    const w: WorkType = { id: uid(), projectId, name: name.trim(), kind };
+    if (kind === 'design' && costed) w.costed = true;
+    mutate((d) => ({ workTypes: [...d.workTypes, w] }));
   }, [projectId, mutate]);
 
+  // 単価は一度設定したら変更不可（ルールでも既存の単価の変更・削除を拒否している）
   const setRate = useCallback((workTypeId: string, rate: number) => {
-    mutate((d) => ({
-      workTypes: d.workTypes.map((w) => (w.id === workTypeId && w.kind === 'coding' && w.rate == null ? { ...w, rate } : w)),
-    }));
-  }, [mutate]);
+    const ref = doc(db, 'rates', projectId);
+    runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const cur = (snap.data()?.rates as Record<string, number> | undefined) ?? {};
+      if (cur[workTypeId] != null) return;
+      tx.set(ref, { rates: { ...cur, [workTypeId]: rate } });
+    }).catch((e) => setError(fbErr(e)));
+  }, [projectId]);
 
   const deleteWorkType = useCallback((id: string) => {
     mutate((d) => {
@@ -279,6 +303,7 @@ export function useProjectStore(projectId: string): StoreApi {
     loading,
     exists,
     error,
+    rates,
     addWorkType,
     setRate,
     deleteWorkType,
