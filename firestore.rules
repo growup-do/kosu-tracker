@@ -22,14 +22,20 @@ service cloud.firestore {
       allow create, update: if isAdmin();
       allow delete: if isOwner();       // プロジェクトの削除はオーナーだけ
     }
-    // 単価（作業種ID→円/時）。オーナー以外は読むことも書くこともできない。
-    // 一度設定した単価は変更・削除できない（追加だけ許可）。
+    // 単価。作業種ごとに rates/{projectId}/byType/{workTypeId} = { rate, assignee }。
+    // 読めるのはオーナーと、その作業の担当者本人だけ（他のメンバーの単価は読めない）。
+    // 設定はオーナーだけ。一度設定した単価は変更できない（update を許可しない）。
     match /rates/{projectId} {
-      allow read, create, delete: if isOwner();
-      allow update: if isOwner()
-        && request.resource.data.keys().hasOnly(['rates'])
-        && request.resource.data.rates.diff(resource.data.rates).changedKeys().size() == 0
-        && request.resource.data.rates.diff(resource.data.rates).removedKeys().size() == 0;
+      allow read, delete: if isOwner();   // 旧形式の残りの削除用
+      match /byType/{workTypeId} {
+        allow read: if isOwner()
+          || (isAdmin() && resource.data.assignee == request.auth.token.email);
+        allow create: if isOwner()
+          && request.resource.data.keys().hasOnly(['rate', 'assignee'])
+          && request.resource.data.rate is number
+          && request.resource.data.assignee is string;
+        allow delete: if isOwner();
+      }
     }
     // Webチャッピー プロトタイプの確認メモ・確認事項・やりとり（demo/src/memo, demo/src/issues）
     // クライアントがログインなしで書き込むため、プロトタイプの間は読み書きを開放する

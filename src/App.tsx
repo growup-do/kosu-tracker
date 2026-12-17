@@ -5,7 +5,7 @@
 // ログインできるのは auth.ts / firestore.rules の許可リストのメンバーのみ。
 
 import { useState } from 'react';
-import { useProjectStore } from './store';
+import { useProjectStore, type Viewer } from './store';
 import { currentMonth, fmtMonth, shiftMonth, viewUrl } from './util';
 import { Logo } from './components/Logo';
 import { ProjectHome } from './components/ProjectHome';
@@ -43,8 +43,10 @@ function HomeRoute() {
 
 function ProjectRoute({ projectId, mode }: { projectId: string; mode: 'admin' | 'client' }) {
   const user = useAuthUser();
-  // 単価を読むのは管理ビューをオーナーが開いたときだけ（共有ビューでは取得しない）
-  const api = useProjectStore(projectId, mode === 'admin' && isOwner(user));
+  // 管理ビューを開いている人（共有ビューでは null＝単価を一切取得しない）
+  const viewer: Viewer | null =
+    mode === 'admin' && user?.email ? { email: user.email.toLowerCase(), owner: isOwner(user) } : null;
+  const api = useProjectStore(projectId, viewer);
   const [month, setMonth] = useState<string>(currentMonth());
   const name = api.store.projects[0]?.name ?? '';
 
@@ -78,9 +80,9 @@ function ProjectRoute({ projectId, mode }: { projectId: string; mode: 'admin' | 
         <div className="banner">このプロジェクトは見つかりませんでした。{mode === 'client' ? '共有URLをご確認ください。' : ''}</div>
       ) : mode === 'client' ? (
         <ClientView api={api} projectId={projectId} month={month} />
-      ) : (
-        <AdminView api={api} projectId={projectId} month={month} />
-      )}
+      ) : viewer ? (
+        <AdminView api={api} projectId={projectId} month={month} viewer={viewer} />
+      ) : null}
     </div>
   );
 }

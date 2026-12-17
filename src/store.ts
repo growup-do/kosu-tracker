@@ -1,18 +1,21 @@
 // 工数管理 — Firestore 共有ストア
 // データモデル：
 //   projects/{id} = { name, createdAt, workTypes[], entries[], plans[] }  … 共有ビュー（ログインなし）でも読める
-//   rates/{id}    = { rates: { [workTypeId]: 単価 } }                      … オーナーだけが読み書きできる
-// 単価を projects に入れると共有URLから読めてしまうため、別ドキュメントに分けている。
+//   rates/{id}/byType/{workTypeId} = { rate, assignee }                     … 作業種ごとの単価
+// 単価を projects に入れると共有URLから読めてしまうため、別に分けている。
+// 単価はオーナーと、その作業種の担当者本人だけが読める（他のメンバーの単価は読めない）。設定はオーナーだけ。
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   onSnapshot,
   query,
   runTransaction,
   setDoc,
+  where,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { uid } from './util';
@@ -32,10 +35,10 @@ function fbErr(e: unknown): string {
 
 function defaultWorkTypes(projectId: string): WorkType[] {
   return [
-    { id: uid(), projectId, name: 'デザイナー（鈴木）', kind: 'design', fixed: true },
-    { id: uid(), projectId, name: 'デザイナー（筒井）', kind: 'design', costed: true, fixed: true },
-    { id: uid(), projectId, name: 'コーディング作業（難易度A）', kind: 'coding', fixed: true },
-    { id: uid(), projectId, name: 'コーディング作業（難易度B）', kind: 'coding', fixed: true },
+    { id: uid(), projectId, name: 'デザイナー（鈴木）', kind: 'design', fixed: true, assignee: 'suzuki@growup-do.com' },
+    { id: uid(), projectId, name: 'デザイナー（筒井）', kind: 'design', costed: true, fixed: true, assignee: 'tsutsui@macskaweb.com' },
+    { id: uid(), projectId, name: 'コーディング作業（難易度A）', kind: 'coding', fixed: true, assignee: 'iiken0126@gmail.com' },
+    { id: uid(), projectId, name: 'コーディング作業（難易度B）', kind: 'coding', fixed: true, assignee: 'iiken0126@gmail.com' },
   ];
 }
 
@@ -93,7 +96,12 @@ export function useProjectList(enabled: boolean, owner: boolean): ProjectListApi
   const deleteProject = useCallback(async (id: string) => {
     try {
       await deleteDoc(doc(db, 'projects', id));
-      if (owner) await deleteDoc(doc(db, 'rates', id)).catch(() => undefined);
+      if (owner) {
+        // 単価（サブコレクション）は親を消しても残るため、個別に消す
+        const rs = await getDocs(collection(db, 'rates', id, 'byType')).catch(() => null);
+        await Promise.all((rs?.docs ?? []).map((d) => deleteDoc(d.ref).catch(() => undefined)));
+        await deleteDoc(doc(db, 'rates', id)).catch(() => undefined);
+      }
     } catch (e) {
       setError(fbErr(e));
     }
@@ -118,9 +126,9 @@ export interface StoreApi {
   loading: boolean;
   exists: boolean;
   error: string;
-  /** 作業種ID→単価。オーナー以外は null（単価を読む権限がないため取得もしない） */
-  rates: Record<string, number> | null;
-  addWorkType: (projectId: string, name: string, kind: WorkKind, costed: boolean) => void;
+  /** 作業種ID→単価。オーナーは全件、他のメンバーは自分が担当の作業種だけ。共有ビューでは空 */
+  rates: Record<string, number>;
+  addWorkType: (projectId: string, name: string, kind: WorkKind, costed: boolean, assignee: string) => void;
   setRate: (workTypeId: string, rate: number) => void;
   deleteWorkType: (id: string) => void;
   startTimer: (projectId: string, workTypeId: string) => void;
@@ -134,9 +142,15 @@ export interface StoreApi {
   hasMeasurements: (workTypeId: string) => boolean;
 }
 
-export function useProjectStore(projectId: string, owner = false): StoreApi {
+/** 管理ビューを開いている人。共有ビューでは null */
+export interface Viewer {
+  email: string;
+  owner: boolean;
+}
+
+export function useProjectStore(projectId: string, viewer: Viewer | null = null): StoreApi {
   const [data, setData] = useState<ProjectDoc | null>(null);
-  const [rates, setRates] = useState<Record<string, number> | null>(null);
+  const [rates, setRates] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [exists, setExists] = useState(true);
   const [error, setError] = useState('');
@@ -174,18 +188,26 @@ export function useProjectStore(projectId: string, owner = false): StoreApi {
     return unsub;
   }, [projectId]);
 
-  // 単価はオーナーのときだけ購読する（他のメンバーはルールで読めない）
+  // 単価：オーナーは全件、他のメンバーは自分が担当の作業種だけを購読する（ルールでもそれ以外は読めない）
+  const vEmail = viewer?.email ?? '';
+  const vOwner = !!viewer?.owner;
   useEffect(() => {
-    if (!owner) {
-      setRates(null);
-      return;
-    }
+    setRates({});
+    if (!vEmail) return;
+    const col = collection(db, 'rates', projectId, 'byType');
     return onSnapshot(
-      doc(db, 'rates', projectId),
-      (snap) => setRates((snap.data()?.rates as Record<string, number> | undefined) ?? {}),
+      vOwner ? col : query(col, where('assignee', '==', vEmail)),
+      (snap) => {
+        const m: Record<string, number> = {};
+        snap.docs.forEach((d) => {
+          const r = d.data().rate;
+          if (typeof r === 'number') m[d.id] = r;
+        });
+        setRates(m);
+      },
       (err) => setError(fbErr(err)),
     );
-  }, [projectId, owner]);
+  }, [projectId, vEmail, vOwner]);
 
   // すべての書き込みはトランザクションで行う。
   // サーバー上の最新データを読んでから変更を適用するため、複数人が同時に操作しても
@@ -212,21 +234,21 @@ export function useProjectStore(projectId: string, owner = false): StoreApi {
     [projectId],
   );
 
-  const addWorkType = useCallback((_pid: string, name: string, kind: WorkKind, costed: boolean) => {
+  const addWorkType = useCallback((_pid: string, name: string, kind: WorkKind, costed: boolean, assignee: string) => {
     if (!name.trim()) return;
-    const w: WorkType = { id: uid(), projectId, name: name.trim(), kind };
+    const w: WorkType = { id: uid(), projectId, name: name.trim(), kind, assignee };
     if (kind === 'design' && costed) w.costed = true;
     mutate((d) => ({ workTypes: [...d.workTypes, w] }));
   }, [projectId, mutate]);
 
-  // 単価は一度設定したら変更不可（ルールでも既存の単価の変更・削除を拒否している）
+  // 単価は一度設定したら変更不可（ルールでも更新を拒否している）。担当者を一緒に保存し、本人だけ読めるようにする
   const setRate = useCallback((workTypeId: string, rate: number) => {
-    const ref = doc(db, 'rates', projectId);
+    const ref = doc(db, 'rates', projectId, 'byType', workTypeId);
+    const assignee = dataRef.current?.workTypes.find((w) => w.id === workTypeId)?.assignee ?? '';
     runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
-      const cur = (snap.data()?.rates as Record<string, number> | undefined) ?? {};
-      if (cur[workTypeId] != null) return;
-      tx.set(ref, { rates: { ...cur, [workTypeId]: rate } });
+      if (snap.exists()) return;
+      tx.set(ref, { rate, assignee });
     }).catch((e) => setError(fbErr(e)));
   }, [projectId]);
 

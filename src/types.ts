@@ -19,6 +19,8 @@ export interface WorkType {
   kind: WorkKind;
   /** 外注の作業（コーディング以外で単価を設定するもの。例：デザイナー（筒井）） */
   costed?: boolean;
+  /** 担当者のメール。計測できるのは担当者本人だけ。単価も本人とオーナーだけが見られる */
+  assignee?: string;
   /** 初期作業（デザイン / A / B）。削除不可 */
   fixed?: boolean;
 }

@@ -1,18 +1,24 @@
 // 弊社管理ビュー：計測（開始/中断/終了）・手動編集・作業種の追加削除と単価ロック・
 // 月次サマリー（時間＋外注原価）・アーカイブ・作業予定。
-// ※ 担当者の入力は不要（作業種＝担当者が自明のため。デザイナーは鈴木・筒井で作業種を分けている）。
-// ※ 単価・外注原価はオーナーのときだけ表示（api.rates が null＝オーナー以外。データ自体も読めない）。
+// ※ 作業種ごとに担当者（assignee）がいる。計測できるのは担当者本人だけ。
+//   記録の手動追加・編集・削除は、本人は自分の作業だけ、オーナーは全員分（押し忘れの修正用）。
+// ※ 単価・外注原価は、オーナーは全部、他のメンバーは自分が担当の作業だけ見える（データもそれ以外は読めない）。
 
 import { useState } from 'react';
-import { useNow, type StoreApi } from '../store';
+import { useNow, type StoreApi, type Viewer } from '../store';
+import { MEMBERS, memberLabel } from '../auth';
 import { WorkTag } from './WorkTag';
 import { BILLING_UNIT_MIN, CLIENT_RATE, ROUND_UP_FROM_MIN, billableMs, hasRate, durationMs, fmtDateTime, fmtHM, fmtYen, hoursOf, inputToTs, isMonthEnded, monthKey, onEnter, tsToInput } from '../util';
-import type { TimeEntry } from '../types';
+import type { TimeEntry, WorkType } from '../types';
 
-export function AdminView({ api, projectId, month }: { api: StoreApi; projectId: string; month: string }) {
+export function AdminView({ api, projectId, month, viewer }: { api: StoreApi; projectId: string; month: string; viewer: Viewer }) {
   const { store, rates } = api;
-  const owner = rates != null;
+  const { owner, email: me } = viewer;
   const workTypes = store.workTypes.filter((w) => w.projectId === projectId);
+  const mine = (w?: WorkType) => !!w && w.assignee === me;
+  // 計測できるのは担当者本人だけ（担当者が未設定の古い作業種はオーナーが計測できる）
+  const canMeasure = (w?: WorkType) => !!w && (mine(w) || (!w.assignee && owner));
+  const canEditEntry = (e: TimeEntry) => owner || mine(workTypes.find((w) => w.id === e.workTypeId));
   const running = store.entries.filter((e) => e.projectId === projectId && e.end == null);
   const now = useNow(running.length > 0);
 
@@ -24,7 +30,7 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
   const perType = workTypes.map((w) => {
     const es = monthEntries.filter((e) => e.workTypeId === w.id);
     const ms = es.reduce((acc, e) => acc + durationMs(e, now), 0);
-    const rate = rates && hasRate(w) ? rates[w.id] : undefined;
+    const rate = hasRate(w) ? rates[w.id] : undefined; // rates には見てよい単価だけが入っている
     const cost = rate != null ? hoursOf(ms) * rate : null;
     return { w, ms, cost };
   });
@@ -51,7 +57,7 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
                 </div>
                 <div className="actions">
                   <span className="clock">{new Date(now - e.start).toISOString().substr(11, 8)}</span>
-                  <button className="btn sm primary" onClick={() => api.stopTimer(e.id)}>終了</button>
+                  {canMeasure(wt(e.workTypeId)) && <button className="btn sm primary" onClick={() => api.stopTimer(e.id)}>終了</button>}
                 </div>
               </div>
             ))}
@@ -67,10 +73,12 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
               <div className="actions">
                 {isRunning ? (
                   <span className="live"><span className="pulse" />計測中</span>
-                ) : (
+                ) : canMeasure(w) ? (
                   <button className="btn primary sm" onClick={() => api.startTimer(projectId, w.id)}>
                     ▶ 開始
                   </button>
+                ) : (
+                  <span className="locked">担当：{memberLabel(w.assignee)}</span>
                 )}
               </div>
             </div>
@@ -85,32 +93,39 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
           const measured = api.hasMeasurements(w.id);
           return (
             <div className="trow" key={w.id}>
-              <WorkTag w={w} />
+              <div className="rowwrap">
+                <WorkTag w={w} />
+                <span className="locked">担当：{memberLabel(w.assignee)}</span>
+              </div>
               <div className="actions">
-                {owner &&
+                {(owner || mine(w)) &&
                   (hasRate(w) ? (
-                    rates[w.id] == null ? (
+                    rates[w.id] != null ? (
+                      <span className="pill-rate">{fmtYen(rates[w.id])}/h <span className="locked">確定・変更不可</span></span>
+                    ) : owner ? (
                       <SetRate api={api} workTypeId={w.id} />
                     ) : (
-                      <span className="pill-rate">{fmtYen(rates[w.id])}/h <span className="locked">確定・変更不可</span></span>
+                      <span className="locked">単価未設定</span>
                     )
                   ) : (
-                    <span className="locked">単価対象外</span>
+                    owner && <span className="locked">単価対象外</span>
                   ))}
-                <button
-                  className="btn sm danger"
-                  disabled={w.fixed || measured}
-                  title={w.fixed ? '初期作業のため削除できません' : measured ? '計測済みのため削除できません' : ''}
-                  onClick={() => api.deleteWorkType(w.id)}
-                >
-                  削除
-                </button>
+                {(owner || mine(w)) && (
+                  <button
+                    className="btn sm danger"
+                    disabled={w.fixed || measured}
+                    title={w.fixed ? '初期作業のため削除できません' : measured ? '計測済みのため削除できません' : ''}
+                    onClick={() => api.deleteWorkType(w.id)}
+                  >
+                    削除
+                  </button>
+                )}
               </div>
             </div>
           );
         })}
-        <AddWorkType api={api} projectId={projectId} />
-        {owner && <div className="hint">※ 単価・外注原価は、このアカウントでログインしている時だけ表示されます（他のメンバーには表示されず、データも読めません）。</div>}
+        <AddWorkType api={api} projectId={projectId} viewer={viewer} />
+        {owner && <div className="hint">※ 単価・外注原価は、オーナー（このアカウント）と各作業の担当者本人にだけ表示されます（他のメンバーの単価はデータも読めません）。</div>}
       </div>
 
       {/* ===== 当月サマリー（終了した月は確定として強調） ===== */}
@@ -124,7 +139,7 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
             <div className="tile" key={w.id}>
               <div className="l"><span className="wdot" style={{ background: w.kind === 'design' ? 'var(--design)' : 'var(--codeA)' }} />{w.name}</div>
               <div className="v">{fmtHM(ms)}</div>
-              <div className="s">{!owner ? '実働時間' : cost != null ? `外注原価 ${fmtYen(cost)}` : hasRate(w) ? '単価未設定' : '単価対象外'}</div>
+              <div className="s">{cost != null ? `外注原価 ${fmtYen(cost)}` : !owner ? '実働時間' : hasRate(w) ? '単価未設定' : '単価対象外'}</div>
             </div>
           ))}
           <div className="tile total">
@@ -147,7 +162,7 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
       {/* ===== アーカイブ ===== */}
       <div className="card">
         <h2>アーカイブ（{month}） <span className="sub">{monthEntries.length} 件</span></h2>
-        <ManualAdd api={api} projectId={projectId} month={month} />
+        <ManualAdd api={api} projectId={projectId} month={month} choices={owner ? workTypes : workTypes.filter(mine)} />
         {monthEntries.length === 0 ? (
           <div className="empty">この月の計測記録はありません。</div>
         ) : (
@@ -162,7 +177,7 @@ export function AdminView({ api, projectId, month }: { api: StoreApi; projectId:
             </thead>
             <tbody>
               {monthEntries.map((e) => (
-                <EntryRow key={e.id} api={api} e={e} now={now} typeName={wt(e.workTypeId)?.name ?? '—'} />
+                <EntryRow key={e.id} api={api} e={e} now={now} typeName={wt(e.workTypeId)?.name ?? '—'} editable={canEditEntry(e)} />
               ))}
             </tbody>
           </table>
@@ -197,11 +212,12 @@ function SetRate({ api, workTypeId }: { api: StoreApi; workTypeId: string }) {
   );
 }
 
-function AddWorkType({ api, projectId }: { api: StoreApi; projectId: string }) {
+function AddWorkType({ api, projectId, viewer }: { api: StoreApi; projectId: string; viewer: Viewer }) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'coding' | 'design' | 'design-out'>('coding');
+  const [assignee, setAssignee] = useState(viewer.email);
   const add = () => {
-    api.addWorkType(projectId, name, kind === 'coding' ? 'coding' : 'design', kind === 'design-out');
+    api.addWorkType(projectId, name, kind === 'coding' ? 'coding' : 'design', kind === 'design-out', viewer.owner ? assignee : viewer.email);
     setName('');
   };
   return (
@@ -219,12 +235,20 @@ function AddWorkType({ api, projectId }: { api: StoreApi; projectId: string }) {
           <option value="design">デザイン（社内）</option>
         </select>
       </div>
+      {viewer.owner && (
+        <div className="field">
+          <label>担当</label>
+          <select className="inp" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+            {MEMBERS.map((m) => <option key={m.email} value={m.email}>{m.label}</option>)}
+          </select>
+        </div>
+      )}
       <button className="btn primary" onClick={add}>作業を追加</button>
     </div>
   );
 }
 
-function EntryRow({ api, e, now, typeName }: { api: StoreApi; e: TimeEntry; now: number; typeName: string }) {
+function EntryRow({ api, e, now, typeName, editable }: { api: StoreApi; e: TimeEntry; now: number; typeName: string; editable: boolean }) {
   const [edit, setEdit] = useState(false);
   const [start, setStart] = useState(tsToInput(e.start));
   const [end, setEnd] = useState(e.end ? tsToInput(e.end) : '');
@@ -256,23 +280,24 @@ function EntryRow({ api, e, now, typeName }: { api: StoreApi; e: TimeEntry; now:
       <td>{typeName}</td>
       <td className="r amt">{e.end == null ? <span className="live"><span className="pulse" />計測中</span> : fmtHM(dur)}</td>
       <td className="r">
-        <div className="actions" style={{ justifyContent: 'flex-end' }}>
-          <button className="btn sm" onClick={() => setEdit(true)}>編集</button>
-          <button className="btn sm danger" onClick={() => { if (confirm('この記録を削除しますか？')) api.deleteEntry(e.id); }}>削除</button>
-        </div>
+        {editable && (
+          <div className="actions" style={{ justifyContent: 'flex-end' }}>
+            <button className="btn sm" onClick={() => setEdit(true)}>編集</button>
+            <button className="btn sm danger" onClick={() => { if (confirm('この記録を削除しますか？')) api.deleteEntry(e.id); }}>削除</button>
+          </div>
+        )}
       </td>
     </tr>
   );
 }
 
-function ManualAdd({ api, projectId, month }: { api: StoreApi; projectId: string; month: string }) {
-  const { store } = api;
-  const workTypes = store.workTypes.filter((w) => w.projectId === projectId);
+function ManualAdd({ api, projectId, month, choices: workTypes }: { api: StoreApi; projectId: string; month: string; choices: WorkType[] }) {
   const [open, setOpen] = useState(false);
   const [typeId, setTypeId] = useState(workTypes[0]?.id ?? '');
   const [start, setStart] = useState(`${month}-01T09:00`);
   const [end, setEnd] = useState(`${month}-01T10:00`);
 
+  if (workTypes.length === 0) return null;
   if (!open)
     return (
       <div style={{ marginBottom: 12 }}>

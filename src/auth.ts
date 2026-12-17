@@ -6,11 +6,16 @@ import { useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth } from './firebase';
 
-export const ADMIN_EMAILS: string[] = [
-  'suzuki@growup-do.com', // オーナー
-  'iiken0126@gmail.com', // コーダー
-  'tsutsui@macskaweb.com', // デザイナー（筒井）
+/** 管理画面のメンバー。作業種の担当者（assignee）にもこのメールを使う */
+export const MEMBERS: { email: string; label: string }[] = [
+  { email: 'suzuki@growup-do.com', label: '鈴木' }, // オーナー
+  { email: 'iiken0126@gmail.com', label: 'コーダー' },
+  { email: 'tsutsui@macskaweb.com', label: '筒井' },
 ];
+
+export const ADMIN_EMAILS: string[] = MEMBERS.map((m) => m.email);
+
+export const memberLabel = (email?: string): string => MEMBERS.find((m) => m.email === email)?.label ?? '未設定';
 
 /** 単価・外注原価を見られるのはオーナーだけ（firestore.rules の isOwner と揃える） */
 export const OWNER_EMAIL = 'suzuki@growup-do.com';
