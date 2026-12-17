@@ -42,7 +42,7 @@ npm run build    # 型チェック + 本番ビルド
 ## ログインとアクセス制御
 
 - 管理画面（一覧・管理ビュー）は Firebase Authentication（メール＋パスワード）でログイン。
-- ログインできるのは許可リストのメンバーのみ：`suzuki@growup-do.com`（オーナー）、`iiken0126@gmail.com`（コーダー）。
+- ログインできるのは許可リストのメンバーのみ：`suzuki@growup-do.com`（オーナー）、`iiken0126@gmail.com`（コーダー）、`tsutsui@macskaweb.com`（デザイナー（筒井））。
 - 書き込み・プロジェクト一覧の取得は `firestore.rules` で許可リストのメンバーに限定。共有ビュー（ドキュメント単体の閲覧）は誰でも可。
 - 単価は `projects` ではなく `rates/{projectId}` に保存し、**オーナーだけが読み書き可**（共有URLやほかのメンバーからは読めない）。既存の単価の変更・削除はルールで拒否。
 - 自己サインアップは Firebase 側で無効化済み。アカウントは管理者が作成する。

@@ -9,6 +9,7 @@ import { auth } from './firebase';
 export const ADMIN_EMAILS: string[] = [
   'suzuki@growup-do.com', // オーナー
   'iiken0126@gmail.com', // コーダー
+  'tsutsui@macskaweb.com', // デザイナー（筒井）
 ];
 
 /** 単価・外注原価を見られるのはオーナーだけ（firestore.rules の isOwner と揃える） */

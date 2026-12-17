@@ -6,7 +6,8 @@ service cloud.firestore {
       return request.auth != null
         && request.auth.token.email in [
           'suzuki@growup-do.com',   // オーナー
-          'iiken0126@gmail.com'     // コーダー
+          'iiken0126@gmail.com',    // コーダー
+          'tsutsui@macskaweb.com'   // デザイナー（筒井）
         ];
     }
 
