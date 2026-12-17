@@ -19,7 +19,7 @@ import {
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { uid } from './util';
-import type { PlannedWork, Project, TimeEntry, WorkKind, WorkType } from './types';
+import type { PlannedWork, Project, TimeEntry, WorkType } from './types';
 
 /** Firebaseエラーを日本語メッセージに */
 function fbErr(e: unknown): string {
@@ -128,9 +128,7 @@ export interface StoreApi {
   error: string;
   /** 作業種ID→単価。オーナーは全件、他のメンバーは自分が担当の作業種だけ。共有ビューでは空 */
   rates: Record<string, number>;
-  addWorkType: (projectId: string, name: string, kind: WorkKind, costed: boolean, assignee: string) => void;
   setRate: (workTypeId: string, rate: number) => void;
-  deleteWorkType: (id: string) => void;
   startTimer: (projectId: string, workTypeId: string) => void;
   stopTimer: (entryId: string) => void;
   updateEntry: (entryId: string, patch: Partial<Pick<TimeEntry, 'start' | 'end'>>) => void;
@@ -139,7 +137,6 @@ export interface StoreApi {
   addPlan: (projectId: string, month: string, title: string, workTypeId: string | null) => void;
   togglePlan: (id: string) => void;
   deletePlan: (id: string) => void;
-  hasMeasurements: (workTypeId: string) => boolean;
 }
 
 /** 管理ビューを開いている人。共有ビューでは null */
@@ -234,13 +231,6 @@ export function useProjectStore(projectId: string, viewer: Viewer | null = null)
     [projectId],
   );
 
-  const addWorkType = useCallback((_pid: string, name: string, kind: WorkKind, costed: boolean, assignee: string) => {
-    if (!name.trim()) return;
-    const w: WorkType = { id: uid(), projectId, name: name.trim(), kind, assignee };
-    if (kind === 'design' && costed) w.costed = true;
-    mutate((d) => ({ workTypes: [...d.workTypes, w] }));
-  }, [projectId, mutate]);
-
   // 単価は一度設定したら変更不可（ルールでも更新を拒否している）。担当者を一緒に保存し、本人だけ読めるようにする
   const setRate = useCallback((workTypeId: string, rate: number) => {
     const ref = doc(db, 'rates', projectId, 'byType', workTypeId);
@@ -251,14 +241,6 @@ export function useProjectStore(projectId: string, viewer: Viewer | null = null)
       tx.set(ref, { rate, assignee });
     }).catch((e) => setError(fbErr(e)));
   }, [projectId]);
-
-  const deleteWorkType = useCallback((id: string) => {
-    mutate((d) => {
-      if (d.workTypes.some((w) => w.id === id && w.fixed)) return null; // 初期作業は削除不可
-      if (d.entries.some((e) => e.workTypeId === id)) return null; // 計測済みは削除不可
-      return { workTypes: d.workTypes.filter((w) => w.id !== id) };
-    });
-  }, [mutate]);
 
   const startTimer = useCallback((_pid: string, workTypeId: string) => {
     mutate((d) => {
@@ -306,11 +288,6 @@ export function useProjectStore(projectId: string, viewer: Viewer | null = null)
     mutate((d) => ({ plans: d.plans.filter((p) => p.id !== id) }));
   }, [mutate]);
 
-  const hasMeasurements = useCallback(
-    (workTypeId: string) => !!dataRef.current?.entries.some((e) => e.workTypeId === workTypeId),
-    [],
-  );
-
   const store = data
     ? {
         projects: [{ id: projectId, name: data.name, createdAt: data.createdAt }],
@@ -326,9 +303,7 @@ export function useProjectStore(projectId: string, viewer: Viewer | null = null)
     exists,
     error,
     rates,
-    addWorkType,
     setRate,
-    deleteWorkType,
     startTimer,
     stopTimer,
     updateEntry,
@@ -337,7 +312,6 @@ export function useProjectStore(projectId: string, viewer: Viewer | null = null)
     addPlan,
     togglePlan,
     deletePlan,
-    hasMeasurements,
   };
 }
 

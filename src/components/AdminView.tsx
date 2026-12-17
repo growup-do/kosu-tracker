@@ -1,4 +1,4 @@
-// 弊社管理ビュー：計測（開始/中断/終了）・手動編集・作業種の追加削除と単価ロック・
+// 弊社管理ビュー：計測（開始/中断/終了）・手動編集・作業種ごとの単価（一度設定で確定）・
 // 月次サマリー（時間＋外注原価）・アーカイブ・作業予定。
 // ※ 作業種ごとに担当者（assignee）がいる。計測できるのは担当者本人だけ。
 //   記録の手動追加・編集・削除は、本人は自分の作業だけ、オーナーは全員分（押し忘れの修正用）。
@@ -6,7 +6,7 @@
 
 import { useState } from 'react';
 import { useNow, type StoreApi, type Viewer } from '../store';
-import { MEMBERS, memberLabel } from '../auth';
+import { memberLabel } from '../auth';
 import { WorkTag } from './WorkTag';
 import { BILLING_UNIT_MIN, CLIENT_RATE, ROUND_UP_FROM_MIN, billableMs, hasRate, durationMs, fmtDateTime, fmtHM, fmtYen, hoursOf, inputToTs, isMonthEnded, monthKey, onEnter, tsToInput } from '../util';
 import type { TimeEntry, WorkType } from '../types';
@@ -86,11 +86,10 @@ export function AdminView({ api, projectId, month, viewer }: { api: StoreApi; pr
         })}
       </div>
 
-      {/* ===== 作業種の管理 ===== */}
+      {/* ===== 作業と単価 ===== */}
       <div className="card">
-        <h2>作業種の管理 <span className="sub">追加・削除ができます（初期作業・計測済みは削除不可）。{owner && '単価は外注の作業のみ・一度設定で確定。'}</span></h2>
+        <h2>作業と単価 {owner && <span className="sub">単価は外注の作業のみ・一度設定で確定。</span>}</h2>
         {workTypes.map((w) => {
-          const measured = api.hasMeasurements(w.id);
           return (
             <div className="trow" key={w.id}>
               <div className="rowwrap">
@@ -110,21 +109,10 @@ export function AdminView({ api, projectId, month, viewer }: { api: StoreApi; pr
                   ) : (
                     owner && <span className="locked">単価対象外</span>
                   ))}
-                {(owner || mine(w)) && (
-                  <button
-                    className="btn sm danger"
-                    disabled={w.fixed || measured}
-                    title={w.fixed ? '初期作業のため削除できません' : measured ? '計測済みのため削除できません' : ''}
-                    onClick={() => api.deleteWorkType(w.id)}
-                  >
-                    削除
-                  </button>
-                )}
               </div>
             </div>
           );
         })}
-        <AddWorkType api={api} projectId={projectId} viewer={viewer} />
         {owner && <div className="hint">※ 単価・外注原価は、オーナー（このアカウント）と各作業の担当者本人にだけ表示されます（他のメンバーの単価はデータも読めません）。</div>}
       </div>
 
@@ -209,42 +197,6 @@ function SetRate({ api, workTypeId }: { api: StoreApi; workTypeId: string }) {
         単価を確定
       </button>
     </span>
-  );
-}
-
-function AddWorkType({ api, projectId, viewer }: { api: StoreApi; projectId: string; viewer: Viewer }) {
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState<'coding' | 'design' | 'design-out'>('coding');
-  const [assignee, setAssignee] = useState(viewer.email);
-  const add = () => {
-    api.addWorkType(projectId, name, kind === 'coding' ? 'coding' : 'design', kind === 'design-out', viewer.owner ? assignee : viewer.email);
-    setName('');
-  };
-  return (
-    <div className="formrow" style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--line-2)' }}>
-      <div className="field" style={{ flex: 1, minWidth: 200 }}>
-        <label>作業名</label>
-        <input className="inp" value={name} onChange={(e) => setName(e.target.value)} placeholder="例：コーディング作業（難易度C）"
-          onKeyDown={onEnter(add)} />
-      </div>
-      <div className="field">
-        <label>種別</label>
-        <select className="inp" value={kind} onChange={(e) => setKind(e.target.value as 'coding' | 'design' | 'design-out')}>
-          <option value="coding">コーディング</option>
-          <option value="design-out">デザイン（外注）</option>
-          <option value="design">デザイン（社内）</option>
-        </select>
-      </div>
-      {viewer.owner && (
-        <div className="field">
-          <label>担当</label>
-          <select className="inp" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-            {MEMBERS.map((m) => <option key={m.email} value={m.email}>{m.label}</option>)}
-          </select>
-        </div>
-      )}
-      <button className="btn primary" onClick={add}>作業を追加</button>
-    </div>
   );
 }
 
